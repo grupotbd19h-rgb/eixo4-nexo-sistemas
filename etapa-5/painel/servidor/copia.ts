@@ -13,7 +13,8 @@ import { fileURLToPath } from 'node:url'
 import { montarPainel } from './consultas'
 
 const destino = fileURLToPath(new URL('../src/dados.json', import.meta.url))
-const { painel, diagnostico } = await montarPainel()
+// Mesmo recorte com que o painel abre: competência de 2026.
+const { painel, diagnostico } = await montarPainel({ ano: '2026' })
 const texto = JSON.stringify(painel, null, 2) + '\n'
 try {
   await writeFile(destino, texto, 'utf-8')

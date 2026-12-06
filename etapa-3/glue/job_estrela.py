@@ -98,8 +98,15 @@ def montar_dim_campanha(meta):
     campanhas["plataforma"] = "Meta Ads"
     # Membros para o que não se resolve: sem a UTM não dá para atribuir custo, e é
     # justamente isso que o problema de negócio quer medir — então vira linha, não nulo.
+    # Orgânico e indicação não passam por anúncio: não ter UTM é o esperado, e
+    # não erro de rastreio. Cada um vira seu próprio membro (Etapa 5), e SEM_UTM
+    # fica só para o lead pago que chegou sem identificação de campanha.
     faltantes = pd.DataFrame([
-        {"id_campanha": "SEM_UTM", "nome_campanha": "(sem UTM)",
+        {"id_campanha": "ORGANICO", "nome_campanha": "(orgânico)",
+         "objetivo": "(sem mídia)", "plataforma": "(sem mídia)"},
+        {"id_campanha": "INDICACAO", "nome_campanha": "(indicação)",
+         "objetivo": "(sem mídia)", "plataforma": "(sem mídia)"},
+        {"id_campanha": "SEM_UTM", "nome_campanha": "(pago sem UTM)",
          "objetivo": "(desconhecido)", "plataforma": "(não identificada)"},
         {"id_campanha": "UTM_QUEBRADA", "nome_campanha": "(UTM não substituída)",
          "objetivo": "(desconhecido)", "plataforma": "Meta Ads"},
@@ -148,7 +155,11 @@ def montar_fato_oportunidade(op, dim_campanha):
     utm = op.utm_campaign.replace({"": None, UTM_QUEBRADA: None})
     quebrada = op.utm_campaign == UTM_QUEBRADA
     nomes = dim_campanha.set_index("nome_campanha").id_campanha
-    f["id_campanha"] = utm.map(nomes).fillna(pd.Series("SEM_UTM", index=op.index).mask(quebrada, "UTM_QUEBRADA"))
+    sem_campanha = (pd.Series("SEM_UTM", index=op.index)
+                    .mask(op.fonte == "organico", "ORGANICO")
+                    .mask(op.fonte == "indicacao", "INDICACAO")
+                    .mask(quebrada, "UTM_QUEBRADA"))
+    f["id_campanha"] = utm.map(nomes).fillna(sem_campanha)
 
     f["fonte"] = op.fonte
     f["origem_lead"] = op.origem_lead

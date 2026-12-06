@@ -88,13 +88,13 @@ export default function PaginaTimes({ times }: { times: Times }) {
           cor="var(--serie-1)"
         />
         <Tile titulo="Realizado" valor={moeda(realizadoTotal)} nota="contratos de 12 meses" cor="var(--serie-5)" />
-        <Tile titulo="Meta do semestre" valor={moeda(metaTotal)} nota="soma das metas mensais" cor="var(--serie-4)" />
+        <Tile titulo="Meta do período" valor={moeda(metaTotal)} nota={`soma de ${metaMensal.length} metas mensais`} cor="var(--serie-4)" />
       </dl>
 
       <Cartao
         titulo="Realizado contra a meta, mês a mês"
         legenda="Soma dos contratos de 12 meses fechados pelos closers em cada mês. A meta é a mesma todos os meses — por isso aparece como régua, e não como segunda barra."
-        rodape={`O time fechou ${pct1(atingimentoMedio)} da meta do semestre e bateu em ${mesesNaMeta} dos ${metaMensal.length} meses. Março, primeiro mês do recorte, é o mais fraco: parte dos contratos do mês veio de oportunidades criadas antes do período, que a base não cobre.`}
+        rodape={`O time fechou ${pct1(atingimentoMedio)} da meta do período e bateu em ${mesesNaMeta} dos ${metaMensal.length} meses.`}
       >
         <BarrasVerticais
           formatarEixo={moedaCurta}
@@ -127,16 +127,14 @@ export default function PaginaTimes({ times }: { times: Times }) {
 
         <Cartao
           titulo="Conversão por tier do closer"
-          legenda="O tier define a faixa de comissão. Se ele não separa desempenho, é critério de remuneração sem lastro no resultado."
-          rodape={`As três faixas ficam entre ${pct(Math.min(...porTier.map((t) => t.conversao)))} e ${pct(Math.max(...porTier.map((t) => t.conversao)))}. A diferença é pequena demais para sustentar, sozinha, a hierarquia de comissão.`}
-        >
+          legenda="O tier define a faixa de comissão. Se ele não separa desempenho, é critério de remuneração sem lastro no resultado."        >
           <Barras itens={barrasTier} larguraRotulo={80} />
         </Cartao>
       </div>
 
       <Cartao
         titulo="Performance por time"
-        legenda="Meta e realizado somados nos seis meses. Atingimento é realizado dividido por meta."
+        legenda="Meta e realizado somados no período. Atingimento é realizado dividido por meta."
       >
         <div className="rolagem">
           <table>
@@ -245,9 +243,7 @@ export default function PaginaTimes({ times }: { times: Times }) {
 
         <Cartao
           titulo="Metas que a base não fecha"
-          legenda="Estas metas existem no sistema de remuneração, mas o evento que as comprova não está no modelo estrela. Fica registrado como limitação, e não disfarçado com um número aproximado."
-          rodape="Resolver as duas é barato: basta levar a data da reunião e o identificador do recuperador da camada bruta para o fato de oportunidade."
-        >
+          legenda="Estas metas existem no sistema de remuneração, mas o evento que as comprova não está no modelo estrela. Fica registrado como limitação, e não disfarçado com um número aproximado."        >
           <div className="rolagem">
             <table>
               <thead>

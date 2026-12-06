@@ -237,7 +237,7 @@ export function Linha({ pontos, sufixo = '' }: { pontos: PontoLinha[]; sufixo?: 
             <g key={m}>
               <line x1={0} x2={larguraPlot} y1={y(m)} y2={y(m)} stroke="var(--grade)" strokeWidth={1} />
               <text x={-8} y={y(m) + 4} textAnchor="end" className="eixo-texto">
-                {m.toFixed(m < 10 ? 1 : 0)}
+                {m.toLocaleString('pt-BR', { minimumFractionDigits: m < 10 ? 1 : 0, maximumFractionDigits: m < 10 ? 1 : 0 })}
                 {sufixo}
               </text>
             </g>

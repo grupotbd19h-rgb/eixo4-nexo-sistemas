@@ -3,18 +3,26 @@
 
 import { Barras, Linha, type ItemBarra } from './graficos'
 import { Painel as Cartao, Tile } from './componentes'
-import { inteiro, mesCurto, moeda, pct } from './formato'
+import { inteiro, mesCurto, moeda, pct, pct1 } from './formato'
 import type { Painel } from './tipos'
 
-const SINTETICAS = ['SEM_UTM', 'UTM_QUEBRADA']
+// Linhas da tabela que não são campanha: canais sem mídia e erros de rastreio.
+const SINTETICAS = ['ORGANICO', 'INDICACAO', 'SEM_UTM', 'UTM_QUEBRADA']
+const vezes = (v: number) => `${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}×`
+// Canais sem mídia aparecem na tabela como uma origem comum.
+const NOME_CANAL: Record<string, string> = { ORGANICO: 'Orgânico', INDICACAO: 'Indicação' }
 
 export default function PaginaAquisicao({ painel }: { painel: Painel }) {
   const { resumo, resposta, funil, campanhas, planos, rastreio, ranking } = painel
 
   const atribuidas = campanhas.filter((c) => !SINTETICAS.includes(c.id_campanha))
   const totalOportunidades = rastreio.reduce((s, r) => s + r.oportunidades, 0)
-  const perdidas = rastreio
-    .filter((r) => r.situacao !== 'Atribuída a campanha')
+  // Erro de rastreio é só o lead pago que perdeu a campanha no caminho; orgânico
+  // e indicação não têm campanha por natureza e ficam fora da conta.
+  const ERROS = ['Pago sem UTM', 'UTM não substituída']
+  const perdidas = rastreio.filter((r) => ERROS.includes(r.situacao)).reduce((s, r) => s + r.oportunidades, 0)
+  const pagas = rastreio
+    .filter((r) => r.situacao === 'Atribuída a campanha' || ERROS.includes(r.situacao))
     .reduce((s, r) => s + r.oportunidades, 0)
 
   const totalCampanhas = campanhas.reduce(
@@ -26,6 +34,30 @@ export default function PaginaAquisicao({ painel }: { painel: Painel }) {
     }),
     { investimento: 0, oportunidades: 0, contratos: 0, receita12m: 0 },
   )
+
+  // Na tabela, os dois casos de erro de rastreio (UTM vazia e marcador não
+  // substituído) viram uma linha só: para o negócio, os dois são venda paga que
+  // não se consegue atribuir a campanha nenhuma.
+  const ERRO_RASTREIO = ['SEM_UTM', 'UTM_QUEBRADA']
+  const erros = campanhas.filter((c) => ERRO_RASTREIO.includes(c.id_campanha))
+  const linhasTabela = [
+    ...campanhas.filter((c) => !ERRO_RASTREIO.includes(c.id_campanha)).sort((a, b) => b.investimento - a.investimento),
+    ...(erros.length
+      ? [
+          {
+            id_campanha: 'SEM_UTM',
+            nome_campanha: '(pago sem campanha identificada)',
+            objetivo: '(erro de rastreio)',
+            investimento: 0,
+            oportunidades: erros.reduce((s, c) => s + c.oportunidades, 0),
+            contratos: erros.reduce((s, c) => s + c.contratos, 0),
+            receita12m: erros.reduce((s, c) => s + c.receita12m, 0),
+            cac: null,
+            retorno: null,
+          },
+        ]
+      : []),
+  ]
 
   const barrasResposta: ItemBarra[] = resposta.map((r) => ({
     rotulo: r.faixa,
@@ -54,7 +86,7 @@ export default function PaginaAquisicao({ painel }: { painel: Painel }) {
           <span>
             {moeda(c.investimento)} investidos · {inteiro(c.contratos)} contratos
             <br />
-            retorno de {c.retorno?.toLocaleString('pt-BR')}× em 12 meses
+            retorno de {vezes(c.retorno ?? 0)} em 12 meses
           </span>
         </>
       ),
@@ -77,7 +109,7 @@ export default function PaginaAquisicao({ painel }: { painel: Painel }) {
       ),
     }))
 
-  const cores = ['var(--serie-2)', 'var(--serie-1)', 'var(--serie-5)']
+  const cores = ['var(--serie-2)', 'var(--serie-3)', 'var(--serie-1)', 'var(--serie-5)']
   const barrasRastreio: ItemBarra[] = rastreio.map((r, i) => ({
     rotulo: r.situacao,
     valor: r.oportunidades,
@@ -88,7 +120,7 @@ export default function PaginaAquisicao({ painel }: { painel: Painel }) {
         <strong>{r.situacao}</strong>
         <span>
           {inteiro(r.contratos)} contratos ·{' '}
-          {((100 * r.oportunidades) / totalOportunidades).toFixed(1)}% do funil
+          {pct1((100 * r.oportunidades) / totalOportunidades)} do funil
         </span>
       </>
     ),
@@ -107,7 +139,7 @@ export default function PaginaAquisicao({ painel }: { painel: Painel }) {
         <Tile
           titulo="Investimento"
           valor={moeda(resumo.investimento)}
-          nota="Meta Ads, 6 meses"
+          nota={`Meta Ads, ${funil.length} ${funil.length === 1 ? 'mês' : 'meses'}`}
           cor="var(--serie-1)"
         />
         <Tile
@@ -119,7 +151,7 @@ export default function PaginaAquisicao({ painel }: { painel: Painel }) {
         <Tile
           titulo="Receita 12 meses"
           valor={moeda(resumo.receita12m)}
-          nota={`${resumo.retorno}× sobre o investimento rastreado`}
+          nota={`${vezes(resumo.retorno)} sobre o investimento rastreado`}
           cor="var(--serie-4)"
         />
         <Tile
@@ -133,9 +165,7 @@ export default function PaginaAquisicao({ painel }: { painel: Painel }) {
       <div className="grade-larga">
         <Cartao
           titulo="Conversão por tempo de resposta"
-          legenda="Percentual de oportunidades que viraram contrato, por tempo até o primeiro contato."
-          rodape="É o achado que sustenta a priorização da fila: responder na primeira hora converte três vezes mais do que responder depois de três dias."
-        >
+          legenda="Percentual de oportunidades que viraram contrato, por tempo até o primeiro contato."        >
           <Barras itens={barrasResposta} larguraRotulo={120} />
         </Cartao>
 
@@ -150,9 +180,7 @@ export default function PaginaAquisicao({ painel }: { painel: Painel }) {
       <div className="grade">
         <Cartao
           titulo="Conversão mês a mês"
-          legenda="Percentual de oportunidades criadas no mês que fecharam contrato."
-          rodape="A queda no último mês é coorte incompleta, não piora de desempenho: uma oportunidade criada em agosto ainda estava em negociação quando a base termina. Só os meses com o ciclo de venda inteiro cumprido são comparáveis entre si."
-        >
+          legenda="Percentual de oportunidades criadas no mês que fecharam contrato."        >
           <Linha
             sufixo="%"
             pontos={funil.map((m) => ({
@@ -174,20 +202,14 @@ export default function PaginaAquisicao({ painel }: { painel: Painel }) {
 
         <Cartao
           titulo="Custo de aquisição por plano"
-          legenda="Investimento de cada campanha rateado entre os planos que ela fechou, na proporção dos contratos."
-          rodape={`Os três planos custam quase o mesmo para conquistar — de ${moeda(
-            Math.min(...planos.map((p) => p.cac)),
-          )} a ${moeda(
-            Math.max(...planos.map((p) => p.cac)),
-          )} — mas rendem de forma muito diferente: a mensalidade do Corporativo é cinco vezes a do Essencial. É o argumento para deslocar investimento para o topo da tabela de planos.`}
-        >
+          legenda="Investimento de cada campanha rateado entre os planos que ela fechou, na proporção dos contratos."        >
           <Barras itens={barrasPlano} larguraRotulo={110} />
         </Cartao>
       </div>
 
       <Cartao
         titulo="Desempenho por campanha"
-        legenda="As duas últimas linhas são o funil que nenhum investimento explica — elas entram no total de propósito."
+        legenda="Orgânico e indicação chegam sem anúncio, e por isso sem custo de mídia. A última linha é o erro de rastreio — UTM vazia ou marcador não substituído: venda paga que não se consegue atribuir a nenhuma campanha."
       >
         <div className="rolagem">
           <table>
@@ -204,19 +226,17 @@ export default function PaginaAquisicao({ painel }: { painel: Painel }) {
               </tr>
             </thead>
             <tbody>
-              {campanhas
-                .slice()
-                .sort((a, b) => b.investimento - a.investimento)
+              {linhasTabela
                 .map((c) => (
-                  <tr key={c.id_campanha} className={SINTETICAS.includes(c.id_campanha) ? 'sintetica' : undefined}>
-                    <td>{c.nome_campanha}</td>
-                    <td>{c.objetivo}</td>
+                  <tr key={c.id_campanha} className={c.id_campanha === 'SEM_UTM' ? 'sintetica' : undefined}>
+                    <td>{NOME_CANAL[c.id_campanha] ?? c.nome_campanha}</td>
+                    <td>{NOME_CANAL[c.id_campanha] ? 'Sem mídia' : c.objetivo}</td>
                     <td>{c.investimento > 0 ? moeda(c.investimento) : '—'}</td>
                     <td>{inteiro(c.oportunidades)}</td>
                     <td>{inteiro(c.contratos)}</td>
                     <td>{c.cac ? moeda(c.cac) : '—'}</td>
                     <td>{moeda(c.receita12m)}</td>
-                    <td>{c.retorno ? `${c.retorno}×` : '—'}</td>
+                    <td>{c.retorno ? vezes(c.retorno) : '—'}</td>
                   </tr>
                 ))}
               <tr className="total">
@@ -227,7 +247,7 @@ export default function PaginaAquisicao({ painel }: { painel: Painel }) {
                 <td>{inteiro(totalCampanhas.contratos)}</td>
                 <td>{moeda(resumo.cac)}</td>
                 <td>{moeda(totalCampanhas.receita12m)}</td>
-                <td>{resumo.retorno}×</td>
+                <td>{vezes(resumo.retorno)}</td>
               </tr>
             </tbody>
           </table>
@@ -237,7 +257,7 @@ export default function PaginaAquisicao({ painel }: { painel: Painel }) {
       <div className="grade">
         <Cartao
           titulo="O custo de não ter rastreio"
-          legenda={`${inteiro(perdidas)} oportunidades — ${((100 * perdidas) / totalOportunidades).toFixed(1)}% do funil — chegaram sem identificação de campanha: ou a UTM veio vazia, ou a plataforma não substituiu o marcador.`}
+          legenda={`Orgânico e indicação não passam por anúncio e não têm campanha por natureza. O erro de rastreio é o lead pago que perdeu a campanha no caminho: ${inteiro(perdidas)} oportunidades, ${pct1((100 * perdidas) / pagas)} dos leads pagos — ou a UTM veio vazia, ou a plataforma não substituiu o marcador.`}
         >
           <div className="legendas">
             {rastreio.map((r, i) => (

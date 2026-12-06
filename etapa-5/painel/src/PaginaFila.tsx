@@ -20,11 +20,20 @@ const NOMES: Record<string, string> = {
 const pValor = (p: number) =>
   p < 0.001 ? 'p < 0,001' : `p = ${p.toLocaleString('pt-BR', { maximumFractionDigits: 3 })}`
 
+// Leitura do tamanho de efeito pelas faixas de Cohen (1988) para tabelas com um
+// grau de liberdade mínimo (desfecho binário: ganhou ou não): 0,1 pequeno,
+// 0,3 médio, 0,5 grande. Com conversão de 2,7%, o V fica naturalmente baixo
+// mesmo quando a taxa de um nível é quatro vezes a de outro.
 function leituraTeste(t: TesteQui) {
-  if (t.pValor >= 0.05) return 'diferença compatível com o acaso'
-  if (t.vCramer < 0.05) return 'associação real, mas fraca'
-  if (t.vCramer < 0.1) return 'associação moderada'
-  return 'associação forte'
+  if (t.pValor >= 0.05) return 'Diferença pode ser acaso'
+  if (t.vCramer < 0.05) return 'Diferença real, mas pequena'
+  return 'Diferença real'
+}
+
+// Razão entre a maior e a menor conversão dos níveis de um atributo.
+const razao = (niveis: { conversao: number }[]) => {
+  const taxas = niveis.map((n) => n.conversao).filter((t) => t > 0)
+  return (Math.max(...taxas) / Math.min(...taxas)).toLocaleString('pt-BR', { maximumFractionDigits: 1 })
 }
 
 // Intervalo de confiança desenhado como régua: o traço é o intervalo, o ponto é
@@ -42,6 +51,15 @@ function Intervalo({ c, maximo }: { c: Combinacao; maximo: number }) {
 export default function PaginaFila({ fila, totalOportunidades }: { fila: Fila; totalOportunidades: number }) {
   const { combinacoes, atributos } = fila
   const { aoMover, aoSair, elemento } = useDica()
+  if (combinacoes.length === 0)
+    return (
+      <Cartao titulo="O escore da fila">
+        <p className="legenda">
+          Nenhuma combinação chega a {fila.minimo} oportunidades com os filtros atuais. O escore precisa de volume
+          para ser confiável: amplie o período ou retire um filtro.
+        </p>
+      </Cartao>
+    )
   const melhor = combinacoes[0]
   const pior = combinacoes[combinacoes.length - 1]
   const maximo = Math.max(...combinacoes.map((c) => c.icSuperior), 1)
@@ -93,9 +111,7 @@ export default function PaginaFila({ fila, totalOportunidades }: { fila: Fila; t
             temperatura, porte e plano — atributos conhecidos no momento em que ela entra. A régua é o
             intervalo de confiança de Wilson a 95%: quanto menor a combinação, mais largo o intervalo.
           </>
-        }
-        rodape="A ordenação organiza a fila, mas não exclui ninguém dela: toda oportunidade mantém um prazo máximo para o primeiro contato, e o critério fica aberto ao time comercial (capítulo 4 do documento)."
-      >
+        }      >
         <div className="rolagem">
           <table>
             <thead>
@@ -172,12 +188,18 @@ export default function PaginaFila({ fila, totalOportunidades }: { fila: Fila; t
               key={a.atributo}
               titulo={`Conversão por ${NOMES[a.atributo].toLowerCase()}`}
               rodape={
+                a.niveis.length < 2 ? (
+                  'Atributo fixado pelo filtro: com um nível só, não há o que testar.'
+                ) : (
                 <>
-                  Qui-quadrado de independência: χ² = {a.teste.estatistica.toLocaleString('pt-BR')} com{' '}
-                  {a.teste.grausLiberdade} g.l., {pValor(a.teste.pValor)}; V de Cramér ={' '}
-                  {a.teste.vCramer.toLocaleString('pt-BR')} — <strong>{leituraTeste(a.teste)}</strong>.
-                  {!a.teste.valido && ' Atenção: há célula com frequência esperada abaixo de 5.'}
+                  <strong>{leituraTeste(a.teste)}</strong>: o melhor grupo converte {razao(a.niveis)}× o pior.
+                  <span className="detalhe">
+                    {' '}
+                    Teste qui-quadrado: {pValor(a.teste.pValor)}, V de Cramér {a.teste.vCramer.toLocaleString('pt-BR')}.
+                  </span>
+                  {!a.teste.valido && ' Atenção: poucos casos para o teste ser confiável.'}
                 </>
+                )
               }
             >
               <Barras itens={itens} larguraRotulo={120} />

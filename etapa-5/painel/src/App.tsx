@@ -8,13 +8,13 @@
 // do laboratório expirada —, o painel mostra a cópia em src/dados.json, gravada
 // pelas mesmas consultas (npm run copia), e diz isso na tela em vez de quebrar.
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type ChangeEvent } from 'react'
 import PaginaAquisicao from './PaginaAquisicao'
 import PaginaFila from './PaginaFila'
 import PaginaTimes from './PaginaTimes'
-import { inteiro, mesCurto } from './formato'
+import { inteiro } from './formato'
 import copia from './dados.json'
-import type { Painel, RespostaPainel, RespostaSaude } from './tipos'
+import type { Filtros, OpcoesFiltro, Painel, RespostaPainel, RespostaSaude } from './tipos'
 
 const COPIA = copia as unknown as Painel
 
@@ -42,25 +42,6 @@ async function lerApi<T>(caminho: string): Promise<{ status: number; corpo: T }>
   if (!(r.headers.get('content-type') ?? '').includes('application/json'))
     throw new Error('Servidor da API não encontrado — painel aberto como site estático.')
   return { status: r.status, corpo: (await r.json()) as T }
-}
-
-function Recorte({ periodo }: { periodo: Painel['periodo'] }) {
-  const campos = [
-    { rotulo: 'Período', valor: `${mesCurto(periodo.inicio.slice(0, 7))} — ${mesCurto(periodo.fim.slice(0, 7))}` },
-    { rotulo: 'Origens', valor: 'CRM · Meta Ads · Planilhas' },
-    { rotulo: 'Campanhas', valor: String(periodo.campanhas) },
-    { rotulo: 'Moeda', valor: 'BRL' },
-  ]
-  return (
-    <div className="filtros">
-      {campos.map((c) => (
-        <div key={c.rotulo}>
-          <label>{c.rotulo}</label>
-          <div className="campo">{c.valor}</div>
-        </div>
-      ))}
-    </div>
-  )
 }
 
 function Conexao({
@@ -146,18 +127,132 @@ function Conexao({
   )
 }
 
+const SEM_OPCOES: OpcoesFiltro = { meses: [], fontes: [], campanhas: [] }
+// O painel abre na competência do ano corrente da base.
+const FILTROS_INICIAIS: Filtros = { ano: '2026' }
+const NOME_OPCAO: Record<string, string> = {
+  ORGANICO: 'Orgânico', INDICACAO: 'Indicação', SEM_UTM: 'Pago sem UTM', UTM_QUEBRADA: 'UTM não substituída',
+}
+const NOMES_MES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro',
+  'Outubro', 'Novembro', 'Dezembro']
+
+// Cada aba mostra só os filtros que fazem sentido para ela. Competência vale em
+// todas. Origem e campanha são da aquisição: é lá que se compara canal e mídia.
+// A fila não filtra por origem, porque a origem é um dos atributos do próprio
+// escore. Os times filtram pelo time do closer.
+const FILTROS_DA_ABA: Record<Chave, (keyof Filtros)[]> = {
+  aquisicao: ['ano', 'mes', 'fonte', 'campanha'],
+  fila: ['ano', 'mes'],
+  times: ['ano', 'mes', 'time'],
+}
+const soDaAba = (f: Filtros, aba: Chave): Filtros =>
+  Object.fromEntries(Object.entries(f).filter(([k, v]) => v && FILTROS_DA_ABA[aba].includes(k as keyof Filtros)))
+
+function BarraFiltros({
+  filtros,
+  opcoes,
+  ativo,
+  campos,
+  aoMudar,
+}: {
+  filtros: Filtros
+  opcoes: OpcoesFiltro
+  ativo: boolean
+  campos: (keyof Filtros)[]
+  aoMudar: (f: Filtros) => void
+}) {
+  const mudar = (campo: keyof Filtros) => (e: ChangeEvent<HTMLSelectElement>) =>
+    aoMudar({ ...filtros, [campo]: e.target.value || undefined })
+  const anos = [...new Set(opcoes.meses.map((m) => m.slice(0, 4)))]
+  const mesesDoAno = opcoes.meses.filter((m) => m.startsWith(filtros.ano ?? '')).map((m) => m.slice(5, 7))
+  const mudarAno = (e: ChangeEvent<HTMLSelectElement>) =>
+    aoMudar({ ...filtros, ano: e.target.value || undefined, mes: undefined })
+  const alterado = JSON.stringify(filtros) !== JSON.stringify(FILTROS_INICIAIS)
+  return (
+    <div className="filtros" aria-label="Filtros do painel">
+      <div>
+        <label htmlFor="f-ano">Ano</label>
+        <select id="f-ano" value={filtros.ano ?? ''} onChange={mudarAno} disabled={!ativo}>
+          <option value="">Todos</option>
+          {anos.map((a) => (
+            <option key={a} value={a}>{a}</option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <label htmlFor="f-mes">Mês de competência</label>
+        <select id="f-mes" value={filtros.mes ?? ''} onChange={mudar('mes')} disabled={!ativo || !filtros.ano}>
+          <option value="">Todos</option>
+          {mesesDoAno.map((m) => (
+            <option key={m} value={m}>{NOMES_MES[Number(m) - 1]}</option>
+          ))}
+        </select>
+      </div>
+      {campos.includes('fonte') && (
+        <div>
+          <label htmlFor="f-fonte">Origem do lead</label>
+          <select id="f-fonte" value={filtros.fonte ?? ''} onChange={mudar('fonte')} disabled={!ativo}>
+            <option value="">Todas</option>
+            {opcoes.fontes.map((o) => (
+              <option key={o.valor} value={o.valor}>{o.rotulo}</option>
+            ))}
+          </select>
+        </div>
+      )}
+      {campos.includes('campanha') && (
+        <div>
+          <label htmlFor="f-campanha">Campanha</label>
+          <select id="f-campanha" value={filtros.campanha ?? ''} onChange={mudar('campanha')} disabled={!ativo}>
+            <option value="">Todas</option>
+            {opcoes.campanhas.map((o) => (
+              <option key={o.valor} value={o.valor}>{NOME_OPCAO[o.valor] ?? o.rotulo}</option>
+            ))}
+          </select>
+        </div>
+      )}
+      {campos.includes('time') && (
+        <div>
+          <label htmlFor="f-time">Time</label>
+          <select id="f-time" value={filtros.time ?? ''} onChange={mudar('time')} disabled={!ativo}>
+            <option value="">Todos</option>
+            {(opcoes.times ?? []).map((t) => (
+              <option key={t} value={t}>{t}</option>
+            ))}
+          </select>
+        </div>
+      )}
+      <div className="filtros-acoes">
+        <button type="button" onClick={() => aoMudar(FILTROS_INICIAIS)} disabled={!ativo || !alterado}>
+          Limpar filtros
+        </button>
+        {!ativo && <span className="detalhe">Filtros exigem conexão com o banco.</span>}
+      </div>
+    </div>
+  )
+}
+
+const consulta = (f: Filtros, atualizar: boolean) => {
+  const q = new URLSearchParams()
+  for (const [k, v] of Object.entries(f)) if (v) q.set(k, v)
+  if (atualizar) q.set('atualizar', '1')
+  const s = q.toString()
+  return s ? `?${s}` : ''
+}
+
 export default function App() {
   const [pagina, setPagina] = useState<Chave>('aquisicao')
   const [painel, setPainel] = useState<Painel>(COPIA)
   const [fonte, setFonte] = useState<Fonte>({ tipo: 'carregando' })
   const [saude, setSaude] = useState<RespostaSaude | null>(null)
   const [testando, setTestando] = useState(false)
+  const [filtros, setFiltros] = useState<Filtros>(FILTROS_INICIAIS)
+  const [opcoes, setOpcoes] = useState<OpcoesFiltro>(COPIA.opcoes ?? SEM_OPCOES)
 
-  const carregar = useCallback(async (atualizar: boolean) => {
+  const carregar = useCallback(async (atualizar: boolean, f: Filtros) => {
     setFonte({ tipo: 'carregando' })
     try {
       const { status, corpo } = await lerApi<RespostaPainel | { motivo: string; detalhe: string }>(
-        `api/painel${atualizar ? '?atualizar=1' : ''}`,
+        `api/painel${consulta(f, atualizar)}`,
       )
       if (status !== 200 || !('painel' in corpo)) {
         const falha = corpo as { motivo: string; detalhe: string }
@@ -166,6 +261,7 @@ export default function App() {
       }
       const { painel: vivo, ...resto } = corpo
       setPainel(vivo)
+      if (vivo.opcoes) setOpcoes(vivo.opcoes)
       setFonte({ tipo: 'athena', resposta: resto })
     } catch (erro) {
       setFonte({ tipo: 'copia', motivo: erro instanceof Error ? erro.message : String(erro) })
@@ -191,8 +287,37 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    void carregar(false)
+    void carregar(false, FILTROS_INICIAIS)
   }, [carregar])
+
+  const filtrar = (f: Filtros) => {
+    setFiltros(f)
+    void carregar(false, f)
+  }
+  // Ao trocar de aba, os filtros que não existem nela são retirados; só há
+  // nova consulta ao banco se algum deles estava em uso.
+  const irPara = (aba: Chave) => {
+    setPagina(aba)
+    const restantes = soDaAba(filtros, aba)
+    if (JSON.stringify(restantes) !== JSON.stringify(soDaAba(filtros, pagina))) filtrar(restantes)
+  }
+
+  const [tema, setTema] = useState<'light' | 'dark'>(() => {
+    try {
+      const salvo = localStorage.getItem('nexo-tema')
+      if (salvo === 'light' || salvo === 'dark') return salvo
+    } catch {}
+    return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+  })
+  useEffect(() => {
+    document.documentElement.dataset.theme = tema
+    try {
+      localStorage.setItem('nexo-tema', tema)
+    } catch {}
+  }, [tema])
+  // Com a cópia gravada não há banco para refiltrar; os filtros só ficam
+  // desligados se a última leitura falhou e nenhuma veio do Athena.
+  const filtrosAtivos = fonte.tipo !== 'copia'
 
   return (
     <>
@@ -202,7 +327,17 @@ export default function App() {
           <span>/</span>
           <strong>Comercial</strong>
         </div>
-        <div className="quem">Nexo Sistemas · dados sintéticos</div>
+        <div className="quem">
+          Nexo Sistemas · dados sintéticos
+          <button
+            type="button"
+            className="tema"
+            onClick={() => setTema(tema === 'dark' ? 'light' : 'dark')}
+            aria-label={tema === 'dark' ? 'Mudar para o modo claro' : 'Mudar para o modo escuro'}
+          >
+            {tema === 'dark' ? '☀ Modo claro' : '☾ Modo escuro'}
+          </button>
+        </div>
       </div>
 
       <div className="pagina">
@@ -215,7 +350,7 @@ export default function App() {
                 type="button"
                 className={pagina === p.chave ? 'ativa' : undefined}
                 aria-current={pagina === p.chave ? 'page' : undefined}
-                onClick={() => setPagina(p.chave)}
+                onClick={() => irPara(p.chave)}
               >
                 {p.nome}
               </button>
@@ -232,10 +367,16 @@ export default function App() {
           saude={saude}
           testando={testando}
           aoTestar={() => void testar()}
-          aoAtualizar={() => void carregar(true)}
+          aoAtualizar={() => void carregar(true, filtros)}
         />
 
-        <Recorte periodo={painel.periodo} />
+        <BarraFiltros
+          filtros={filtros}
+          opcoes={opcoes}
+          ativo={filtrosAtivos}
+          campos={FILTROS_DA_ABA[pagina]}
+          aoMudar={filtrar}
+        />
 
         {pagina === 'aquisicao' && <PaginaAquisicao painel={painel} />}
         {pagina === 'fila' && <PaginaFila fila={painel.fila} totalOportunidades={painel.resumo.oportunidades} />}

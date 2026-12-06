@@ -20,14 +20,17 @@ import type {
   Pessoa,
   Plano,
   Rastreio,
+  Filtros,
   Tier,
   TimePapel,
 } from '../src/tipos'
 
-const SINTETICAS = "('SEM_UTM', 'UTM_QUEBRADA')"
-// A janela de operação começa em março; janeiro e fevereiro são aquecimento do
+// Membros da dimensão de campanha que não são campanha: canais sem mídia
+// (orgânico, indicação) e os dois casos de erro de rastreio.
+const SINTETICAS = "('ORGANICO', 'INDICACAO', 'SEM_UTM', 'UTM_QUEBRADA')"
+// A janela de operação é 2026; novembro e dezembro de 2025 são aquecimento do
 // funil e ficam fora da série mensal (continuam nos totais).
-const INICIO_SERIE = "DATE '2026-03-01'"
+const INICIO_SERIE = "DATE '2026-01-01'"
 // Combinação com menos que isso gera taxa sem sentido estatístico.
 const MINIMO_COMBINACAO = 100
 
@@ -115,7 +118,15 @@ export const SQL = {
 
   rastreio: `
     SELECT
-      CASE id_campanha WHEN 'SEM_UTM' THEN 2 WHEN 'UTM_QUEBRADA' THEN 3 ELSE 1 END AS ordem,
+      -- Sem campanha não é sempre erro: orgânico e indicação não passam por anúncio.
+      -- Erro de rastreio é o lead pago que chegou sem UTM (vira "acesso direto")
+      -- ou com o marcador da plataforma não substituído.
+      CASE
+        WHEN id_campanha = 'UTM_QUEBRADA' THEN 4
+        WHEN id_campanha = 'SEM_UTM' THEN 3
+        WHEN id_campanha IN ('ORGANICO', 'INDICACAO') THEN 2
+        ELSE 1
+      END AS ordem,
       count(*)             AS oportunidades,
       sum(if(ganha, 1, 0)) AS contratos
     FROM fato_oportunidade
@@ -227,12 +238,15 @@ export const SQL = {
 }
 
 // Meta de valor vendido contra o realizado, por closer e mês — compartilhada
-// pelas consultas de pessoas e de meta mensal.
+// pelas consultas de pessoas e de meta mensal. O realizado conta pelo mês de
+// fechamento, e por isso lê uma tabela própria (FECHAMENTO), que o filtro de
+// período recorta pela data de fechamento, e não pela de criação.
+const FECHAMENTO = 'fato_oportunidade_por_fechamento'
 const CONFRONTO = `
   WITH realizado AS (
     SELECT id_closer AS id_colaborador, date_format(data_fechamento, '%Y-%m') AS mes,
            sum(valor_contrato_12m) AS realizado
-    FROM fato_oportunidade
+    FROM ${FECHAMENTO}
     WHERE ganha AND coalesce(id_closer, '') <> ''
     GROUP BY 1, 2
   ),
@@ -253,6 +267,75 @@ const CONFRONTO = `
 // Encaixa as CTEs de uma consulta depois das do confronto, num único WITH.
 const comConfronto = (sql: string) => CONFRONTO + ',\n' + sql.trim().replace(/^WITH\s+/i, '')
 
+// ------------------------------------------------------------------- filtros
+//
+// Cada filtro vira condição de WHERE. Em vez de reescrever as 13 consultas, cada
+// fato é trocado por uma subconsulta já filtrada com o mesmo nome — o SQL das
+// perguntas continua idêntico ao do documento, e o filtro fica num lugar só.
+// Os valores são validados contra listas e formatos fixos antes de entrar no SQL.
+
+const FONTES: Record<string, string> = { meta_ads: 'Meta Ads', organico: 'Orgânico', indicacao: 'Indicação', direto: 'Acesso direto' }
+const TIMES = ['Pequeno Varejo', 'Contas Corporativas'] // times de closer
+const ANO = /^20\d{2}$/
+const MES = /^(0[1-9]|1[0-2])$/
+const ID = /^[A-Za-z0-9_]{1,40}$/
+
+export function lerFiltros(q: URLSearchParams): Filtros {
+  const f: Filtros = {}
+  const ano = q.get('ano'), mes = q.get('mes'), fonte = q.get('fonte'), campanha = q.get('campanha')
+  if (ano && ANO.test(ano)) f.ano = ano
+  if (f.ano && mes && MES.test(mes)) f.mes = mes
+  if (fonte && fonte in FONTES) f.fonte = fonte
+  if (campanha && ID.test(campanha)) f.campanha = campanha
+  const time = q.get('time')
+  if (time && TIMES.includes(time)) f.time = time
+  return f
+}
+
+export const chaveFiltros = (f: Filtros) =>
+  (['ano', 'mes', 'fonte', 'campanha', 'time'] as const).map((k) => `${k}=${f[k] ?? ''}`).join('&')
+
+// Competência: o ano inteiro, ou só o mês escolhido dentro dele.
+function periodo(coluna: string, f: Filtros) {
+  if (!f.ano) return []
+  const inicio = `DATE '${f.ano}-${f.mes ?? '01'}-01'`
+  return [`${coluna} >= ${inicio}`, `${coluna} < date_add('${f.mes ? 'month' : 'year'}', 1, ${inicio})`]
+}
+
+function filtrar(sql: string, f: Filtros) {
+  // O time é o do closer: recorta as oportunidades que ele atendeu e as metas dele.
+  const doTime = (coluna: string) =>
+    f.time ? [`${coluna} IN (SELECT id_colaborador FROM dim_colaborador WHERE time = '${f.time}')`] : []
+  const op = [
+    ...(f.fonte ? [`fonte = '${f.fonte}'`] : []),
+    ...(f.campanha ? [`id_campanha = '${f.campanha}'`] : []),
+    ...doTime('id_closer'),
+  ]
+  // Investimento só existe na Meta Ads: filtrar outra origem zera a mídia.
+  const inv = [
+    ...periodo('data', f),
+    ...(f.campanha ? [`id_campanha = '${f.campanha}'`] : []),
+    ...(f.fonte && f.fonte !== 'meta_ads' ? ['false'] : []),
+  ]
+  const sub = (tabela: string, conds: string[]) =>
+    conds.length ? `(SELECT * FROM ${tabela} WHERE ${conds.join(' AND ')})` : tabela
+  const trocas: Record<string, string> = {
+    [FECHAMENTO]: sub('fato_oportunidade', [...op, ...periodo('data_fechamento', f)]),
+    fato_oportunidade: sub('fato_oportunidade', [...op, ...periodo('data_criacao', f)]),
+    fato_investimento_anuncio: sub('fato_investimento_anuncio', inv),
+    fato_meta_vendedor: sub('fato_meta_vendedor', [...periodo('data', f), ...doTime('id_colaborador')]),
+  }
+  // "FROM fato_x f" vira "FROM (SELECT ...) f"; "FROM fato_x" vira "FROM (SELECT ...) fato_x".
+  return sql.replace(
+    new RegExp(`\\b(${Object.keys(trocas).join('|')})\\b(\\s+(?!WHERE|GROUP|JOIN|LEFT|ON|ORDER|UNION|\\))[a-z]\\b)?`, 'g'),
+    (_, tabela: string, alias?: string) => {
+      const alvo = trocas[tabela]
+      if (alvo === tabela) return tabela + (alias ?? '')
+      return `${alvo} ${alias ? alias.trim() : tabela === FECHAMENTO ? 'fato_oportunidade' : tabela}`
+    },
+  )
+}
+
 // ---------------------------------------------------------------- utilidades
 
 const n = (v: unknown) => (typeof v === 'number' ? v : Number(v ?? 0))
@@ -270,7 +353,7 @@ const rotulo = (atributo: string, v: unknown) =>
   v === null || v === undefined ? '(vazio)' : (ROTULOS[atributo]?.[String(v)] ?? String(v))
 
 const FAIXAS = ['','Até 1h', '1 a 24h', '24 a 72h', 'Mais de 72h', 'Nunca contatada']
-const SITUACOES = ['', 'Atribuída a campanha', 'Sem UTM', 'UTM não substituída']
+const SITUACOES = ['', 'Atribuída a campanha', 'Orgânico ou indicação', 'Pago sem UTM', 'UTM não substituída']
 
 export type Diagnostico = {
   consultas: number
@@ -281,17 +364,27 @@ export type Diagnostico = {
 
 // ------------------------------------------------------------------- montagem
 
-export async function montarPainel(): Promise<{ painel: Painel; diagnostico: Diagnostico }> {
+// Valores possíveis de cada filtro, lidos sem filtro nenhum.
+const OPCOES = `
+  SELECT 'mes' AS tipo, date_format(data_criacao, '%Y-%m') AS valor, '' AS rotulo
+  FROM fato_oportunidade WHERE data_criacao >= ${INICIO_SERIE} GROUP BY 2
+  UNION ALL
+  SELECT 'campanha', id_campanha, nome_campanha FROM dim_campanha
+  ORDER BY 1, 2`
+
+export async function montarPainel(f: Filtros = {}): Promise<{ painel: Painel; diagnostico: Diagnostico }> {
   const inicio = Date.now()
   const nomes = [
     'resumo', 'resposta', 'funil', 'campanhas', 'planos', 'rastreio', 'ranking',
-    'pessoas', 'metaMensal', 'metasSemConfronto', 'combinacoes', 'atributos',
+    'pessoas', 'metaMensal', 'metasSemConfronto', 'combinacoes', 'atributos', 'opcoes',
   ] as const
   const textos: Record<(typeof nomes)[number], string> = {
     ...SQL,
     pessoas: comConfronto(SQL.pessoas),
     metaMensal: CONFRONTO + '\n' + SQL.metaMensal,
+    opcoes: OPCOES,
   }
+  for (const k of nomes) if (k !== 'opcoes') textos[k] = filtrar(textos[k], f)
 
   // Todas em paralelo: cada uma leva de 1 a 3 s no Athena, e são independentes.
   const execucoes = await Promise.all(nomes.map((k) => consultar(textos[k])))
@@ -418,7 +511,7 @@ export async function montarPainel(): Promise<{ painel: Painel; diagnostico: Dia
     mes: String(l.mes),
     meta: n(l.meta),
     realizado: r2(n(l.realizado)),
-    atingimento: r1((100 * n(l.realizado)) / n(l.meta)),
+    atingimento: n(l.meta) > 0 ? r1((100 * n(l.realizado)) / n(l.meta)) : 0,
   }))
 
   const metasSemConfronto: MetaSemConfronto[] = res.metasSemConfronto.map((l) => ({
@@ -454,7 +547,20 @@ export async function montarPainel(): Promise<{ painel: Painel; diagnostico: Dia
     return { atributo: a, niveis, teste: quiQuadrado(niveis) }
   })
 
+  const opcoes = {
+    meses: res.opcoes.filter((l) => l.tipo === 'mes').map((l) => String(l.valor)),
+    fontes: Object.entries(FONTES).map(([valor, rotulo]) => ({ valor, rotulo })),
+    times: TIMES,
+    campanhas: res.opcoes
+      .filter((l) => l.tipo === 'campanha')
+      .map((l) => ({ valor: String(l.valor), rotulo: String(l.rotulo) }))
+      // campanhas de verdade primeiro; os membros sem campanha no fim da lista
+      .sort((a, b) => Number(SINTETICAS.includes(`'${a.valor}'`)) - Number(SINTETICAS.includes(`'${b.valor}'`)) || a.rotulo.localeCompare(b.rotulo)),
+  }
+
   const painel: Painel = {
+    filtros: f,
+    opcoes,
     geradoEm: new Date().toLocaleString('pt-BR', {
       timeZone: 'America/Sao_Paulo',
       day: '2-digit',
@@ -464,8 +570,8 @@ export async function montarPainel(): Promise<{ painel: Painel; diagnostico: Dia
       minute: '2-digit',
     }).replace(',', ''),
     periodo: {
-      inicio: String(t.inicio),
-      fim: String(t.fim),
+      inicio: String(t.inicio ?? ''),
+      fim: String(t.fim ?? ''),
       origens: 3,
       campanhas: n(t.campanhas),
     },
@@ -478,9 +584,9 @@ export async function montarPainel(): Promise<{ painel: Painel; diagnostico: Dia
       receita12m: r2(receita12m),
       contratosAtribuidos,
       receitaAtribuida: r2(receitaAtribuida),
-      cac: r2(investimento / contratosAtribuidos),
-      retorno: r2(receitaAtribuida / investimento),
-      ticketMedio: r2(receita12m / contratos),
+      cac: contratosAtribuidos > 0 ? r2(investimento / contratosAtribuidos) : 0,
+      retorno: investimento > 0 ? r2(receitaAtribuida / investimento) : 0,
+      ticketMedio: contratos > 0 ? r2(receita12m / contratos) : 0,
     },
     resposta,
     funil,

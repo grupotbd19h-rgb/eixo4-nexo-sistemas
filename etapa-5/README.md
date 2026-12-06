@@ -46,6 +46,22 @@ $env:PAINEL_DIST = "C:\Users\<voce>\nexo-dist"; npm run servidor
 | `GET /api/saude` | Teste de conexão: contagem das tabelas de fato e de colaboradores, tempo e bytes lidos |
 | `GET /api/painel` | Todos os conjuntos do painel, lidos no Athena (guardados em memória por 10 minutos) |
 | `GET /api/painel?atualizar=1` | Força nova leitura no banco |
+| `GET /api/painel?ano=2026&mes=10&fonte=meta_ads&campanha=...` | Filtros: cada um vira condição `WHERE` no SQL enviado ao Athena |
+
+## Base de dados
+
+A base cobre 2026 inteiro. `python gerar_bases_2026.py dados` regera os CSVs de
+`dados/` com o gerador da Etapa 2 (só os parâmetros mudam: janela de janeiro a
+dezembro e erro de UTM reduzido). Depois: `particionar.py`, `subir_s3.py`,
+`rodar_athena.py sql/01_ampliar_janela.sql` e a execução da máquina `nexo-carga`,
+todos na pasta `etapa-3`.
+
+## Documento
+
+`documento/` traz o texto-fonte do documento final (Etapas 1 a 5), as figuras e
+o gerador: `python gerar_documento.py documento.md Eixo4_Etapa5_Nexo` produz o
+PDF e o Word. As telas do painel são refeitas por `node capturar_telas.mjs`, e
+as do CloudWatch, por `etapa-3/capturar_painel_cloudwatch.mjs`.
 
 ## Cópia gravada
 

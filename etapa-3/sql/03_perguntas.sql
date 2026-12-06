@@ -43,8 +43,9 @@ ORDER BY conversao_pct DESC;
 -- Pergunta 2 — Quanto custa conquistar um cliente, por canal e por plano?
 -- ===========================================================================
 
--- 2.a  Custo de aquisição por campanha. A linha "(sem UTM)" é a parte do funil que
---      nenhum investimento explica — é o custo de não ter rastreio, e aparece de propósito.
+-- 2.a  Custo de aquisição por campanha. As linhas sem mídia são os canais que não
+--      passam por anúncio (orgânico, indicação) e o erro de rastreio (pago sem UTM e
+--      UTM não substituída) — o custo de não ter rastreio, que aparece de propósito.
 WITH investimento AS (
     SELECT id_campanha, sum(investimento) AS investimento
     FROM nexo_dw.fato_investimento_anuncio
@@ -102,3 +103,39 @@ JOIN investimento i       ON i.id_campanha = c.id_campanha
 LEFT JOIN nexo_dw.dim_plano p ON p.id_plano = c.plano_contratado
 GROUP BY 1, 2
 ORDER BY cac DESC;
+
+-- 2.c  Custo de aquisição completo por mês: mídia + comissão, dividido por todos os
+--      contratos do mês. A comissão vem da tabela de faixas, na camada bruta: a venda
+--      de cada closer no mês define a faixa e o percentual. A trava de caixa não é
+--      aplicada, porque dependeria da plataforma de cobrança, que não é origem do projeto.
+WITH venda AS (
+    SELECT id_closer, date_trunc('month', data_fechamento) AS mes,
+           count(*) AS contratos, sum(valor_contrato_12m) AS venda
+    FROM nexo_dw.fato_oportunidade
+    WHERE ganha
+    GROUP BY 1, 2
+),
+comissao AS (
+    SELECT v.mes, sum(v.contratos) AS contratos,
+           sum(v.venda * cast(f.percentual_comissao AS double)) AS comissao
+    FROM venda v
+    JOIN nexo_raw.planilhas_faixas_comissao f
+      ON v.venda >= cast(f.venda_anual_min AS double)
+     AND (f.venda_anual_max = '' OR v.venda <= cast(f.venda_anual_max AS double))
+    GROUP BY 1
+),
+midia AS (
+    SELECT date_trunc('month', data) AS mes, sum(investimento) AS midia
+    FROM nexo_dw.fato_investimento_anuncio
+    GROUP BY 1
+)
+SELECT date_format(c.mes, '%Y-%m')                         AS mes,
+       c.contratos,
+       round(m.midia)                                      AS midia,
+       round(c.comissao)                                   AS comissao,
+       round(m.midia / c.contratos)                        AS custo_so_midia,
+       round((m.midia + c.comissao) / c.contratos)         AS custo_total,
+       round(100 * c.comissao / (m.midia + c.comissao), 1) AS comissao_no_total_pct
+FROM comissao c
+JOIN midia m ON m.mes = c.mes
+ORDER BY 1;

@@ -197,8 +197,29 @@ export type RespostaSaude =
     }
   | { ok: false; banco: string; regiao: string; ms: number; motivo: string; detalhe: string }
 
+// --- filtros ------------------------------------------------------------------
+// Aplicados no servidor, como WHERE no SQL que vai ao Athena: filtrar é consultar
+// o banco de novo, não esconder linhas no navegador.
+
+export type Filtros = {
+  ano?: string // AAAA, ano de competência
+  mes?: string // MM, mês de competência (só vale junto com o ano)
+  fonte?: string // origem do lead: meta_ads, organico, indicacao, direto
+  campanha?: string // id_campanha
+  time?: string // time do closer: Pequeno Varejo ou Contas Corporativas
+}
+
+export type OpcoesFiltro = {
+  meses: string[]
+  times?: string[]
+  fontes: { valor: string; rotulo: string }[]
+  campanhas: { valor: string; rotulo: string }[]
+}
+
 export type Painel = {
   geradoEm: string
+  filtros: Filtros
+  opcoes: OpcoesFiltro
   periodo: Periodo
   times: Times
   resumo: Resumo

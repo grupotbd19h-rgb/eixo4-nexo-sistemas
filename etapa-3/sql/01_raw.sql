@@ -61,9 +61,10 @@ TBLPROPERTIES (
   'projection.enabled'          = 'true',
   'projection.dt.type'          = 'date',
   'projection.dt.format'        = 'yyyy-MM-dd',
-  -- Começa em janeiro: as oportunidades dos meses de aquecimento que ainda estavam
-  -- abertas em março entraram no CRM, e a primeira partição real é 2026-01-12.
-  'projection.dt.range'         = '2026-01-01,2026-08-31',
+  -- Começa antes da janela: as oportunidades dos meses de aquecimento que ainda
+  -- estavam abertas no início dela entraram no CRM. Na Etapa 5 a janela passou a
+  -- ser 2026 inteiro, com aquecimento em novembro e dezembro de 2025.
+  'projection.dt.range'         = '2025-11-01,2026-12-31',
   'projection.dt.interval'      = '1',
   'projection.dt.interval.unit' = 'DAYS',
   'storage.location.template'   = 's3://nexo-eixo4-dados/raw/crm_oportunidades/dt=${dt}/'
@@ -107,7 +108,7 @@ TBLPROPERTIES (
   'projection.enabled'          = 'true',
   'projection.dt.type'          = 'date',
   'projection.dt.format'        = 'yyyy-MM-dd',
-  'projection.dt.range'         = '2026-03-01,2026-08-31',
+  'projection.dt.range'         = '2026-01-01,2026-12-31',
   'projection.dt.interval'      = '1',
   'projection.dt.interval.unit' = 'DAYS',
   'storage.location.template'   = 's3://nexo-eixo4-dados/raw/meta_insights_diario/dt=${dt}/'
@@ -131,7 +132,7 @@ TBLPROPERTIES (
   'projection.enabled'          = 'true',
   'projection.dt.type'          = 'date',
   'projection.dt.format'        = 'yyyy-MM-dd',
-  'projection.dt.range'         = '2026-03-01,2026-08-01',
+  'projection.dt.range'         = '2026-01-01,2026-12-01',
   'projection.dt.interval'      = '1',
   'projection.dt.interval.unit' = 'MONTHS',
   'storage.location.template'   = 's3://nexo-eixo4-dados/raw/planilhas_metas_mensais/dt=${dt}/'

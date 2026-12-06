@@ -6,6 +6,7 @@
 // Rotas:
 //    GET /api/saude                 teste de conexão: conta as linhas das tabelas do nexo_dw
 //    GET /api/painel[?atualizar=1]  todos os conjuntos do painel, lidos no Athena
+//        filtros opcionais: de=AAAA-MM, ate=AAAA-MM, fonte=..., campanha=...
 //
 // O navegador nunca fala com a AWS: as credenciais ficam só aqui, no servidor.
 // O resultado do painel fica em memória por 10 minutos — o dado só muda quando
@@ -16,7 +17,7 @@ import { readFile } from 'node:fs/promises'
 import { extname, join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BANCO, REGIAO, consultar } from './athena'
-import { SQL, montarPainel } from './consultas'
+import { SQL, chaveFiltros, lerFiltros, montarPainel } from './consultas'
 
 const PORTA = Number(process.env.PORT ?? 8787)
 // PAINEL_DIST permite servir um build gravado em outra pasta (útil quando o
@@ -26,8 +27,10 @@ const DIST = process.env.PAINEL_DIST
   : fileURLToPath(new URL('../dist/', import.meta.url))
 const VALIDADE_MS = 10 * 60 * 1000
 
-let cache: { quando: number; corpo: string } | null = null
-let emAndamento: Promise<string> | null = null
+// Uma entrada por combinação de filtros: voltar a um filtro já visto não paga
+// nova leitura no Athena dentro da validade.
+const cache = new Map<string, { quando: number; corpo: string }>()
+const emAndamento = new Map<string, Promise<string>>()
 
 function json(res: ServerResponse, status: number, corpo: unknown) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
@@ -73,21 +76,29 @@ async function saude(res: ServerResponse) {
   }
 }
 
-async function painel(res: ServerResponse, atualizar: boolean) {
-  if (!atualizar && cache && Date.now() - cache.quando < VALIDADE_MS) return json(res, 200, cache.corpo)
+async function painel(res: ServerResponse, consulta: URLSearchParams) {
+  const filtros = lerFiltros(consulta)
+  const chave = chaveFiltros(filtros)
+  const guardado = cache.get(chave)
+  if (!consulta.has('atualizar') && guardado && Date.now() - guardado.quando < VALIDADE_MS)
+    return json(res, 200, guardado.corpo)
   try {
-    // Pedidos simultâneos compartilham a mesma leitura, em vez de disparar várias.
-    emAndamento ??= montarPainel().then(({ painel, diagnostico }) =>
-      JSON.stringify({ origem: 'athena', banco: BANCO, regiao: REGIAO, lidoEm: new Date().toISOString(), diagnostico, painel }),
-    )
-    const corpo = await emAndamento
-    cache = { quando: Date.now(), corpo }
+    // Pedidos simultâneos com o mesmo filtro compartilham a mesma leitura.
+    let leitura = emAndamento.get(chave)
+    if (!leitura) {
+      leitura = montarPainel(filtros).then(({ painel, diagnostico }) =>
+        JSON.stringify({ origem: 'athena', banco: BANCO, regiao: REGIAO, lidoEm: new Date().toISOString(), diagnostico, painel }),
+      )
+      emAndamento.set(chave, leitura)
+    }
+    const corpo = await leitura
+    cache.set(chave, { quando: Date.now(), corpo })
     json(res, 200, corpo)
   } catch (erro) {
     console.error(erro)
     json(res, 503, { origem: 'erro', ...explicar(erro) })
   } finally {
-    emAndamento = null
+    emAndamento.delete(chave)
   }
 }
 
@@ -122,7 +133,7 @@ createServer((req, res) => {
   const url = new URL(req.url ?? '/', 'http://localhost')
   if (req.method !== 'GET') return json(res, 405, { erro: 'só GET' })
   if (url.pathname === '/api/saude') return void saude(res)
-  if (url.pathname === '/api/painel') return void painel(res, url.searchParams.has('atualizar'))
+  if (url.pathname === '/api/painel') return void painel(res, url.searchParams)
   return void estatico(res, url.pathname)
 }).listen(PORTA, () => {
   console.log(`Painel em http://localhost:${PORTA}  ·  Athena ${BANCO} (${REGIAO})`)

@@ -1,0 +1,31 @@
+id_colaborador,funcao,tier,pipeline,data_admissao
+GES01,Gestor,,Comercial,2024-10-30
+SDR01,SDR,1,Pré-vendas,2020-03-23
+SDR02,SDR,1,Pré-vendas,2019-03-08
+SDR03,SDR,1,Pré-vendas,2023-05-19
+SDR04,SDR,2,Pré-vendas,2021-07-02
+SDR05,SDR,2,Pré-vendas,2022-03-14
+SDR06,SDR,2,Pré-vendas,2019-07-19
+SDR07,SDR,3,Pré-vendas,2021-07-15
+SDR08,SDR,3,Pré-vendas,2023-05-28
+SDR09,SDR,3,Pré-vendas,2021-06-06
+CLO01,Closer,1,Contas Corporativas,2024-09-08
+CLO02,Closer,1,Contas Corporativas,2024-05-30
+CLO03,Closer,2,Contas Corporativas,2023-10-28
+CLO04,Closer,3,Contas Corporativas,2025-03-12
+CLO05,Closer,1,Pequeno Varejo,2023-12-09
+CLO06,Closer,1,Pequeno Varejo,2020-03-19
+CLO07,Closer,1,Pequeno Varejo,2024-11-16
+CLO08,Closer,1,Pequeno Varejo,2023-06-20
+CLO09,Closer,2,Pequeno Varejo,2019-09-04
+CLO10,Closer,2,Pequeno Varejo,2021-01-15
+CLO11,Closer,2,Pequeno Varejo,2020-02-19
+CLO12,Closer,2,Pequeno Varejo,2025-08-14
+CLO13,Closer,2,Pequeno Varejo,2023-12-25
+CLO14,Closer,3,Pequeno Varejo,2025-04-18
+CLO15,Closer,3,Pequeno Varejo,2020-12-07
+CLO16,Closer,3,Pequeno Varejo,2023-05-09
+CLO17,Closer,3,Pequeno Varejo,2023-02-19
+REC01,Recuperador,,Recuperação,2024-02-25
+REC02,Recuperador,,Recuperação,2019-10-23
+REC03,Recuperador,,Recuperação,2022-07-11

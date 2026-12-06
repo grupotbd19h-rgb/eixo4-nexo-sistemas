@@ -9,6 +9,14 @@ navegador (React)  →  /api/...  →  servidor Node/TypeScript  →  Amazon Ath
 
 O navegador nunca fala com a AWS: as credenciais do laboratório ficam só no servidor.
 
+## Painel publicado
+
+**https://xlhkw5kfp3xfqkaijmz3rs3tbe0jpwze.lambda-url.us-east-1.on.aws/**
+
+O painel roda na AWS como função Lambda (`nexo-painel`) com URL pública: a mesma
+função entrega a página e a API, e consulta o Athena com a role do laboratório.
+`python publicar_lambda.py` cria ou atualiza a função e imprime a URL.
+
 ## Como rodar
 
 Pré-requisitos: Node 20 ou superior, e a sessão do Learner Lab ativa, com as
@@ -76,7 +84,10 @@ ou quando a sessão do laboratório expirou.
 | `painel/servidor/athena.ts` | Conexão com o Athena: executa a consulta, espera, pagina e converte os tipos |
 | `painel/servidor/consultas.ts` | O SQL do painel e a montagem do objeto que o front desenha |
 | `painel/servidor/estatistica.ts` | Teste qui-quadrado de independência e V de Cramér |
-| `painel/servidor/index.ts` | Servidor HTTP: API e arquivos de `dist/` |
+| `painel/servidor/api.ts` | As rotas da API e o cache, usadas pelo servidor local e pela Lambda |
+| `painel/servidor/index.ts` | Servidor HTTP local: API e arquivos de `dist/` |
+| `painel/servidor/lambda.ts` | O mesmo painel como função AWS Lambda |
+| `publicar_lambda.py` | Empacota e publica a função Lambda |
 | `painel/servidor/copia.ts` | Grava a cópia em `src/dados.json` |
 | `painel/src/` | O painel: páginas Aquisição, Fila e Times |
 

@@ -86,7 +86,7 @@ def arquitetura(saida):
     d.text((1320, 60), "Nuvem AWS (us-east-1)", font=fonte(30, "b"), fill=PRETO)
     for a, b in [((560, 40), (1230, 40)), ((1230, 40), (1230, 1120)), ((1230, 1120), (560, 1120)), ((560, 1120), (560, 40))]:
         linha_tracejada(d, a, b)
-    d.text((590, 60), "Servidor do painel", font=fonte(30, "b"), fill=PRETO)
+    d.text((590, 60), "Servidor do painel (AWS Lambda)", font=fonte(30, "b"), fill=PRETO)
 
     y = 470
     caixa(d, 260, y, 420, 330, "Navegador",
@@ -98,8 +98,8 @@ def arquitetura(saida):
     caixa(d, 2195, 280, 420, 260, "AWS Glue\nData Catalog", "esquema das\n7 tabelas")
     caixa(d, 2195, 680, 420, 300, "Amazon S3",
           "dw/: Parquet do\nmodelo estrela\nathena-results/")
-    caixa(d, 895, 900, 560, 220, "Credenciais do laboratório",
-          "~/.aws/credentials\n(só no servidor)")
+    caixa(d, 895, 900, 560, 220, "Permissão de acesso",
+          "role LabRole, na Lambda;\n~/.aws/credentials, no servidor local")
     caixa(d, 260, 900, 420, 220, "Cópia gravada", "src/dados.json\n(sem conexão)")
 
     seta(d, (470, y), (895 - 280, y), dupla=True)

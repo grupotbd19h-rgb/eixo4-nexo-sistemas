@@ -524,7 +524,7 @@ O critério decisivo foi a regra de negócio. As perguntas do capítulo 3 já es
 
 ## 11.2 Conexão com a base de dados
 
-A Figura 8 mostra o caminho de uma consulta. O navegador pede os dados à API do servidor do painel por HTTP. O servidor, com as credenciais do laboratório, envia o SQL ao Amazon Athena pelo SDK da AWS. O Athena lê o esquema das tabelas no AWS Glue Data Catalog, varre os arquivos Parquet do modelo estrela no S3, grava o resultado na pasta de resultados do mesmo bucket e o devolve ao servidor, que o entrega ao navegador já no formato dos gráficos.
+A Figura 8 mostra o caminho de uma consulta. O navegador pede os dados à API do servidor do painel — a função Lambda, na nuvem, ou o servidor local, no desenvolvimento — por HTTP. O servidor, com as credenciais do laboratório, envia o SQL ao Amazon Athena pelo SDK da AWS. O Athena lê o esquema das tabelas no AWS Glue Data Catalog, varre os arquivos Parquet do modelo estrela no S3, grava o resultado na pasta de resultados do mesmo bucket e o devolve ao servidor, que o entrega ao navegador já no formato dos gráficos.
 
 ^Figura 8 – Arquitetura da conexão do painel com a base de dados
 @figuras/arquitetura_painel.png | 16
@@ -535,25 +535,30 @@ A conexão não exige nenhuma configuração no console da AWS além do que as e
 ^Quadro 14 – Configuração da conexão com o Amazon Athena
 | Parâmetro | Valor | Onde é definido |
 |---|---|---|
+| Publicação | AWS Lambda, função nexo-painel, Node.js 20, 512 MB, tempo máximo de 60 segundos, URL pública | publicar_lambda.py |
 | Região | us-east-1 | servidor/athena.ts (variável AWS_REGION) |
 | Catálogo e banco | AwsDataCatalog, nexo_dw | servidor/athena.ts |
 | Grupo de trabalho | primary | servidor/athena.ts (variável ATHENA_WORKGROUP) |
 | Destino dos resultados | s3://nexo-eixo4-dados/athena-results/ | servidor/athena.ts (variável ATHENA_SAIDA) |
-| Credenciais | Chave temporária do Learner Lab | Arquivo ~/.aws/credentials, lido pelo SDK |
+| Credenciais | Na nuvem, a role LabRole da função Lambda; no computador, a chave temporária do Learner Lab | Configuração da função (publicar_lambda.py); arquivo ~/.aws/credentials, lido pelo SDK |
 | Biblioteca | @aws-sdk/client-athena 3.1161.0 | package.json |
 | Tempo máximo por consulta | 60 segundos | servidor/athena.ts |
-| Validade do resultado em memória | 10 minutos por combinação de filtros | servidor/index.ts |
+| Cache dos resultados | Por combinação de filtros: 10 minutos em memória; no S3 (prefixo painel-cache/), até a próxima carga do pipeline | servidor/api.ts |
 !Fonte: elaborado pelos autores (2026).
 
 Cada consulta segue três chamadas da API do Athena: StartQueryExecution envia o SQL e devolve um identificador; GetQueryExecution é repetida a cada 250 milissegundos até a consulta terminar; e GetQueryResults traz as linhas, página por página. Como o Athena devolve todos os valores como texto, o servidor converte cada coluna para número, booleano ou texto pelo tipo informado nos metadados do resultado. As consultas de um painel são disparadas em paralelo, porque são independentes: as treze levam, juntas, cerca de 2,6 segundos e leem cerca de 800 KB, o que custa menos de um centésimo de centavo de dólar por acesso (AMAZON WEB SERVICES, 2026c).
 
-O servidor expõe duas rotas. A rota /api/saude é o teste de conexão: conta as linhas das tabelas de fato e da dimensão de colaboradores e devolve o tempo de resposta e o identificador da consulta no Athena, que pode ser conferido no histórico do console. A rota /api/painel devolve todos os conjuntos de dados do painel e aceita os filtros descritos na seção 11.4. A Figura 9 mostra o topo do painel logo após o teste de conexão: a faixa verde informa que os dados vêm ao vivo do Athena, quantas consultas rodaram, em quanto tempo e quantos bytes foram lidos; abaixo dela, o teste mostra o banco, a região, o tempo de resposta, as contagens — idênticas às da conferência do pipeline — e o identificador da consulta.
+Para que o painel não repita essas consultas a cada clique, o resultado de cada combinação de filtros é guardado em três camadas. O navegador guarda o que já foi visto na sessão, e a troca para um filtro já consultado é instantânea. O servidor guarda o resultado em memória por dez minutos. E o resultado é gravado no S3, onde vale para todos os acessos até a próxima carga: a chave do cache inclui a data de gravação do fato no S3, de modo que, quando o *pipeline* regrava o modelo estrela, o cache antigo deixa de ser lido sem que ninguém precise limpá-lo. Depois de cada carga, o comando npm run aquecer deixa prontas as dezenove combinações mais usadas — o ano, cada mês, cada origem e cada time —, e o navegador busca os meses em segundo plano. Medido pela URL pública, o painel responde em cerca de 0,6 segundo a uma combinação já guardada, contra 3 segundos de uma leitura nova no Athena, que só acontece na primeira vez de cada combinação. O botão Recarregar do banco ignora o cache e força a leitura.
+
+O servidor expõe duas rotas (servidor/api.ts). A rota /api/saude é o teste de conexão: conta as linhas das tabelas de fato e da dimensão de colaboradores e devolve o tempo de resposta e o identificador da consulta no Athena, que pode ser conferido no histórico do console. A rota /api/painel devolve todos os conjuntos de dados do painel e aceita os filtros descritos na seção 11.4. A Figura 9 mostra o topo do painel logo após o teste de conexão: a faixa verde informa que os dados vêm ao vivo do Athena, quantas consultas rodaram, em quanto tempo e quantos bytes foram lidos; abaixo dela, o teste mostra o banco, a região, o tempo de resposta, as contagens — idênticas às da conferência do pipeline — e o identificador da consulta.
 
 ^Figura 9 – Teste de conexão no painel
 @figuras/conexao-03-topo-do-painel.png | 16
 !Fonte: elaborado pelos autores (2026), captura do painel.
 
 Se o servidor não alcança o Athena — sessão do laboratório expirada ou painel aberto como página estática —, o painel não quebra. Ele mostra uma cópia dos dados gravada pelas mesmas consultas (comando npm run copia), troca a faixa verde por uma vermelha com o motivo da falha e desliga os filtros, que dependem do banco. A cópia e o painel ao vivo não divergem, porque saem do mesmo código.
+
+O painel está publicado na própria AWS, como uma função do AWS Lambda chamada nexo-painel, com URL pública: https://xlhkw5kfp3xfqkaijmz3rs3tbe0jpwze.lambda-url.us-east-1.on.aws/ . A mesma função entrega a página e a API. Ela foi escolhida pelo mesmo critério do restante da arquitetura (seção 7.4): não há servidor ligado esperando acesso, e a função só executa, e só é cobrada, quando alguém abre o painel — dentro da franquia gratuita de um milhão de chamadas por mês. Na nuvem, a função consulta o Athena com a *role* do laboratório (LabRole), sem credencial gravada nem prazo de expiração. A publicação é feita pelo *script* publicar_lambda.py, que gera a página, empacota o servidor num arquivo de 72 KB, cria ou atualiza a função e libera a URL. O servidor local, usado no desenvolvimento e nas capturas deste capítulo, roda exatamente o mesmo código das rotas (servidor/api.ts). Como a URL é pública e sem autenticação, vale registrar que os dados são sintéticos; com dados reais, o acesso exigiria login.
 
 ## 11.3 Modelo de dados do painel
 
@@ -795,16 +800,19 @@ Com a sessão do laboratório ativa e as credenciais gravadas, o painel é repro
 3. python ../etapa-3/rodar_athena.py sql/01_ampliar_janela.sql — amplia a faixa de partições.
 4. Executar a máquina de estados nexo-carga — reconstrói o modelo estrela e confere origem e destino.
 5. Na pasta painel: npm install, npm run build e npm run servidor — o painel fica em http://localhost:8787.
-6. npm run copia — regrava a cópia exibida quando não há conexão.
-7. node ../capturar_telas.mjs telas — refaz as capturas de tela deste capítulo.
+6. python publicar_lambda.py — publica o painel na AWS Lambda e imprime a URL pública.
+7. npm run aquecer e npm run copia — deixam prontas no cache as combinações de filtro mais usadas e regravam a cópia exibida quando não há conexão.
+8. node ../capturar_telas.mjs telas — refaz as capturas de tela deste capítulo.
 
 # 12 REPOSITÓRIO
 
 O código do projeto está disponível em: https://github.com/grupotbd19h-rgb/eixo4-nexo-sistemas.
 
+O painel de negócio está publicado em: https://xlhkw5kfp3xfqkaijmz3rs3tbe0jpwze.lambda-url.us-east-1.on.aws/
+
 O repositório reúne, na pasta da Etapa 2, o programa que gera as bases sintéticas das três origens e os arquivos de dados da janela de março a agosto. A pasta da Etapa 3 traz o *pipeline*: os *scripts* de particionamento e envio ao S3, os comandos SQL das camadas bruta e estrela e das perguntas de negócio, o código do *job* do Glue, a definição da máquina de estados e os *scripts* que criam cada recurso na AWS. Os arquivos da Etapa 4 ficam na mesma pasta, porque operam sobre o mesmo fluxo: a consulta de conferência (sql/04_conferencia.sql), o *script* que publica o painel e o alarme do CloudWatch (criar_painel_cloudwatch.py), o teste de falha (testar_falha.py) e os programas que capturam o painel no console (url_console.py e capturar_painel_cloudwatch.mjs).
 
-A pasta da Etapa 5 reúne o painel de negócio: em painel/servidor, a conexão com o Athena (athena.ts), as consultas e os filtros (consultas.ts), o teste qui-quadrado (estatistica.ts), o servidor HTTP (index.ts) e o gravador da cópia (copia.ts); em painel/src, as três páginas e os componentes gráficos. Na mesma pasta estão o gerador das bases de 2026 (gerar_bases_2026.py), o comando que amplia as partições (sql/01_ampliar_janela.sql), o programa que desenha as figuras do capítulo 11 (desenhar_figuras.py), o que captura as telas do painel (capturar_telas.mjs) e, em documento, o texto-fonte deste documento, suas figuras e o programa que o gera.
+A pasta da Etapa 5 reúne o painel de negócio: em painel/servidor, a conexão com o Athena (athena.ts), as consultas e os filtros (consultas.ts), o teste qui-quadrado (estatistica.ts), as rotas da API (api.ts), o servidor local (index.ts), a função Lambda (lambda.ts) e o gravador da cópia (copia.ts); em painel/src, as três páginas e os componentes gráficos. Na mesma pasta estão o programa que publica o painel na AWS Lambda (publicar_lambda.py), o gerador das bases de 2026 (gerar_bases_2026.py), o comando que amplia as partições (sql/01_ampliar_janela.sql), o programa que desenha as figuras do capítulo 11 (desenhar_figuras.py), o que captura as telas do painel (capturar_telas.mjs) e, em documento, o texto-fonte deste documento, suas figuras e o programa que o gera.
 
 # *REFERÊNCIAS
 

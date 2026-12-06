@@ -68,6 +68,7 @@ function Conexao({
           {' — '}
           {fonte.resposta.diagnostico.consultas} consultas em {segundos(fonte.resposta.diagnostico.ms)},{' '}
           {kb(fonte.resposta.diagnostico.bytesLidos)} lidos, às {hora(fonte.resposta.lidoEm)}
+          {fonte.resposta.cache && <span className="detalhe"> · resultado em cache, sem nova consulta</span>}
         </span>
       )}
       {fonte.tipo === 'copia' && (
@@ -239,6 +240,30 @@ const consulta = (f: Filtros, atualizar: boolean) => {
   return s ? `?${s}` : ''
 }
 
+// Respostas já lidas nesta sessão, por combinação de filtros. O dado só muda
+// quando o pipeline roda de novo; "Recarregar do banco" ignora este cache.
+const JA_LIDAS = new Map<string, RespostaPainel>()
+
+// Depois da primeira leitura, os meses do ano são buscados em segundo plano, um
+// de cada vez: trocar o mês de competência passa a ser instantâneo. No servidor,
+// essas combinações já estão no cache do S3, então a busca não consulta o Athena.
+let preCarga: Promise<void> | null = null
+function preCarregarMeses(meses: string[]) {
+  preCarga ??= (async () => {
+    for (const m of meses) {
+      const chave = consulta({ ano: m.slice(0, 4), mes: m.slice(5, 7) }, false)
+      if (JA_LIDAS.has(chave)) continue
+      try {
+        const { status, corpo } = await lerApi<RespostaPainel>(`api/painel${chave}`)
+        if (status === 200 && 'painel' in corpo) JA_LIDAS.set(chave, corpo)
+      } catch {
+        return // sem servidor: não insiste
+      }
+    }
+  })()
+  return preCarga
+}
+
 export default function App() {
   const [pagina, setPagina] = useState<Chave>('aquisicao')
   const [painel, setPainel] = useState<Painel>(COPIA)
@@ -248,7 +273,17 @@ export default function App() {
   const [filtros, setFiltros] = useState<Filtros>(FILTROS_INICIAIS)
   const [opcoes, setOpcoes] = useState<OpcoesFiltro>(COPIA.opcoes ?? SEM_OPCOES)
 
+  const mostrar = useCallback((corpo: RespostaPainel, doNavegador: boolean) => {
+    const { painel: vivo, ...resto } = corpo
+    setPainel(vivo)
+    if (vivo.opcoes) setOpcoes(vivo.opcoes)
+    setFonte({ tipo: 'athena', resposta: doNavegador ? { ...resto, cache: 'navegador' } : resto })
+  }, [])
+
   const carregar = useCallback(async (atualizar: boolean, f: Filtros) => {
+    // Combinação já vista nesta sessão: aparece na hora, sem ir ao servidor.
+    const guardada = !atualizar && JA_LIDAS.get(consulta(f, false))
+    if (guardada) return mostrar(guardada, true)
     setFonte({ tipo: 'carregando' })
     try {
       const { status, corpo } = await lerApi<RespostaPainel | { motivo: string; detalhe: string }>(
@@ -259,14 +294,13 @@ export default function App() {
         setFonte({ tipo: 'copia', motivo: falha.motivo, detalhe: falha.detalhe })
         return
       }
-      const { painel: vivo, ...resto } = corpo
-      setPainel(vivo)
-      if (vivo.opcoes) setOpcoes(vivo.opcoes)
-      setFonte({ tipo: 'athena', resposta: resto })
+      JA_LIDAS.set(consulta(f, false), corpo)
+      mostrar(corpo, false)
+      void preCarregarMeses(corpo.painel.opcoes?.meses ?? [])
     } catch (erro) {
       setFonte({ tipo: 'copia', motivo: erro instanceof Error ? erro.message : String(erro) })
     }
-  }, [])
+  }, [mostrar])
 
   const testar = useCallback(async () => {
     setTestando(true)

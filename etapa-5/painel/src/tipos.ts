@@ -177,6 +177,8 @@ export type Fila = {
 
 export type RespostaPainel = {
   origem: 'athena'
+  // De onde veio esta resposta: ausente quando acabou de ser lida no Athena.
+  cache?: 'memoria' | 's3' | 'navegador'
   banco: string
   regiao: string
   lidoEm: string

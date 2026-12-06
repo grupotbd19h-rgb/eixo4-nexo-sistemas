@@ -75,8 +75,10 @@ def parse(path):
     if m:
         linhas = [l.strip() for l in m.group(1).split("\n")]
         chave = [l for l in linhas if l.lower().startswith("palavras-chave:")]
-        meta["resumo"] = " ".join(l for l in linhas if l and l not in chave)
+        ingles = [l for l in linhas if l.lower().startswith("keywords:")]
+        meta["resumo"] = " ".join(l for l in linhas if l and l not in chave + ingles)
         meta["palavras"] = chave[0].split(":", 1)[1].strip() if chave else ""
+        meta["keywords"] = ingles[0].split(":", 1)[1].strip() if ingles else ""
         raw = raw[:m.start()] + raw[m.end():]
 
     blocks, buf, tbl, i = [], [], [], 0
@@ -326,6 +328,8 @@ def build_story(meta, blocks, toc):
         if meta.get("palavras"):
             st.append(Spacer(1, 0.5 * cm))
             st.append(Paragraph("<b>Palavras-chave:</b> " + inline(meta["palavras"]), S["resumo"]))
+        if meta.get("keywords"):
+            st.append(Paragraph("<b>Keywords:</b> " + inline(meta["keywords"]), S["resumo"]))
         st.append(PageBreak())
 
     # ---- sumario
@@ -529,6 +533,15 @@ def build_docx(meta, blocks, out):
             r.font.name = "Arial"
             r.font.size = Pt(12)
             r = p.add_run(meta["palavras"])
+            r.font.name = "Arial"
+            r.font.size = Pt(12)
+        if meta.get("keywords"):
+            p = par("", align=J)
+            r = p.add_run("Keywords: ")
+            r.bold = True
+            r.font.name = "Arial"
+            r.font.size = Pt(12)
+            r = p.add_run(meta["keywords"])
             r.font.name = "Arial"
             r.font.size = Pt(12)
         d.add_paragraph().add_run().add_break(WD_BREAK.PAGE)

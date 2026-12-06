@@ -13,8 +13,9 @@ quebra_secao: sim
 :::
 
 :::resumo
-Este projeto constrói, para a Nexo Sistemas, empresa fictícia de software de gestão por assinatura voltado ao pequeno varejo, uma plataforma de dados na nuvem da Amazon Web Services que reúne três origens até então isoladas — a plataforma de anúncios Meta Ads, o sistema de gestão de clientes (CRM) e as planilhas de metas e comissão do time comercial — para responder a duas perguntas de negócio: como ordenar a fila de atendimento pela chance de conversão de cada oportunidade e quanto custa conquistar um cliente em cada canal e em cada plano. Os dados, sintéticos, cobrem o ano de 2026 e reproduzem a estrutura do negócio. As origens são gravadas em camada bruta no Amazon S3, transformadas em modelo estrela por um job do AWS Glue, orquestradas pelo AWS Step Functions, consultadas pelo Amazon Athena e monitoradas pelo Amazon CloudWatch. Nesta etapa, os resultados chegam ao time comercial por um painel web próprio, escrito em TypeScript, que consulta o Athena a cada acesso e permite filtrar por competência, origem do lead e campanha. As análises mostram que a oportunidade atendida na primeira hora converte 4,6%, contra 1,1% depois de três dias; que a combinação de origem e temperatura do lead separa, com 95% de confiança, os grupos que convertem acima da média; e que o custo de aquisição varia de R$ 1.188 a R$ 1.984 entre as campanhas, enquanto praticamente não varia entre os planos. Testes qui-quadrado indicam que, dos quatro atributos usados no escore da fila, só a origem e a temperatura têm efeito de tamanho relevante, o que permite simplificar o critério de atendimento.
-Palavras-chave: big data; computação em nuvem; modelo dimensional; visualização de dados; custo de aquisição de clientes.
+Este projeto constrói, para a Nexo Sistemas, empresa fictícia de software de gestão por assinatura voltado ao pequeno varejo, uma plataforma de dados na nuvem da Amazon Web Services (AWS) que reúne três origens até então isoladas — a plataforma de anúncios Meta Ads, o sistema de gestão de clientes (CRM) e as planilhas de metas e comissão do time comercial — para responder a duas perguntas de negócio: como ordenar a fila de atendimento pela chance de conversão de cada oportunidade e quanto custa conquistar um cliente em cada canal e em cada plano. Os dados, sintéticos, cobrem o ano de 2026 e reproduzem a estrutura do negócio. As origens são gravadas em camada bruta no Amazon S3, transformadas em modelo estrela por um job do AWS Glue, orquestradas pelo AWS Step Functions e consultadas pelo Amazon Athena. O Amazon CloudWatch monitora a carga: um painel mostra o volume processado, o tempo, a conferência entre origem e destino e cada falha, com o código e a causa, e um teste provoca todos os tipos de erro previstos para comprovar o monitoramento. Os resultados chegam ao time comercial por um painel web próprio, escrito em TypeScript e publicado no AWS Lambda, que consulta o Athena e permite filtrar por competência, origem do lead, campanha e time. As análises mostram que a oportunidade atendida na primeira hora converte 4,6%, contra 1,1% depois de três dias; que a fila pode ser ordenada por 35 combinações de atributos, das quais doze convertem acima da média com 95% de confiança; e que o custo de aquisição varia de R$ 1.188 a R$ 1.984 entre as campanhas, enquanto praticamente não varia entre os planos. Testes qui-quadrado indicam que, dos quatro atributos usados no escore da fila, só a origem e a temperatura do lead fazem diferença relevante, o que permite simplificar o critério de atendimento.
+Palavras-chave: Big data. Computação em nuvem. Modelo dimensional. Visualização de dados. Custo de aquisição de clientes.
+Keywords: Big data. Cloud computing. Dimensional model. Data visualization. Customer acquisition cost.
 :::
 
 
@@ -490,9 +491,20 @@ Os cenários mostram três coisas. Cada falha prevista para onde deveria e com o
 
 Os testes custam pouco: cada cenário usa algumas transições de estado e consultas mínimas no Athena, e só o cenário em que o *job* quebra consome segundos de Glue.
 
-## 10.7 Tempo e volume
+## 10.7 Tempo, volume e leitura estatística
 
 Os blocos restantes, na parte de baixo da Figura 3, acompanham o funcionamento normal. O tempo de processamento mostra a duração de cada execução: as cargas completas levam de quatro a cinco minutos, e os testes de falha, que param antes, de um a três. O volume lido pelo Athena cresce a cada carga e a cada abertura do painel de negócio, na proporção das consultas. O armazenamento no S3 é publicado pela AWS uma vez por dia e só aparece em janelas de alguns dias. O bloco de mensagens do *job* traz a saída da transformação: a cada carga, o *job* imprime quantas linhas e colunas gravou em cada tabela, o que permite conferir o resultado sem abrir o Athena.
+
+Os indicadores também foram lidos estatisticamente. A Tabela 5 resume a duração das 16 execuções registradas no histórico da máquina de estados, de 19 de outubro a 6 de dezembro de 2026.
+
+^Tabela 5 – Duração das execuções da carga, em segundos
+| Resultado | Execuções | Média | Mediana | Mínimo | Máximo | Desvio-padrão |
+|---|---|---|---|---|---|---|
+| Carga concluída | 8 | 255 | 250 | 186 | 310 | 38 |
+| Carga com falha | 8 | 91 | 65 | 55 | 182 | 44 |
+!Fonte: elaborado pelos autores (2026), a partir do histórico de execuções da máquina nexo-carga.
+
+Três leituras saem da tabela. A primeira é que o tempo da carga concluída é estável: média e mediana quase coincidem, e o desvio-padrão é 15% da média. Isso permite definir um limite de alerta: uma carga que passe de 369 segundos — a média mais três desvios-padrão — é atípica e merece investigação, mesmo que termine bem. A segunda é que a falha é rápida. Nas execuções com falha, a mediana (65 segundos) fica bem abaixo da média (91), sinal de distribuição assimétrica: a maioria para logo na validação inicial, em cerca de um minuto, e as poucas que falham depois da transformação puxam a média para cima. A duração de uma falha, portanto, já indica em que ponto do fluxo ela ocorreu. A terceira é sobre o que os números ainda não permitem afirmar. As oito falhas foram todas provocadas pelos testes — duas na Etapa 4 e seis nesta etapa —, e nenhuma das oito cargas reais falhou. Com oito observações, porém, zero falhas não prova confiabilidade: o intervalo de confiança de 95% para a taxa de falha, pelo método de Wilson, vai de 0% a 32%. Só o acúmulo de execuções estreita essa faixa, e é o histórico guardado no CloudWatch que permite acompanhá-la.
 
 ## 10.8 Limitações do monitoramento
 - **Aviso.** O alarme muda de estado e aparece no painel, mas não notifica ninguém: o envio de e-mail depende do serviço de notificação da AWS, que não foi configurado no laboratório. Ligar o alarme a um tópico de notificação é o próximo passo.
@@ -585,11 +597,27 @@ O Athena não impõe chaves estrangeiras: as relações são lógicas e se reali
 
 A dimensão de campanha ganhou, nesta etapa, dois membros que não são campanhas: orgânico e indicação. Até a Etapa 4, toda oportunidade sem UTM caía num único membro "(sem UTM)", o que misturava dois fenômenos diferentes: o lead que nunca passou por anúncio, para quem não ter UTM é o esperado, e o lead pago que perdeu a identificação da campanha no caminho, que é erro de rastreio. Separados, os canais sem mídia aparecem como origens comuns, e o membro de erro passa a medir só o que de fato se perdeu (seção 11.6.1).
 
+### 11.3.1 Estrutura dos dados e mecanismos de armazenamento, busca e recuperação
+
+O modelo estrela não é o único dado do projeto. A plataforma guarda dados com três graus de estrutura, e para cada um foi escolhido o modelo lógico, o armazenamento físico e a forma de busca adequados ao uso. O Quadro 16 reúne essas escolhas.
+
+^Quadro 16 – Estrutura dos dados, armazenamento e recuperação
+| Dado | Grau de estrutura | Modelo lógico | Modelo físico e armazenamento | Busca e recuperação | Por que é adequado |
+|---|---|---|---|---|---|
+| Modelo estrela (nexo_dw) | Fortemente estruturado: esquema fixo, com o tipo de cada coluna declarado | Dimensional: três fatos e quatro dimensões | Arquivos Parquet, colunares, no S3, uma pasta por tabela; esquema no Glue Data Catalog | SQL no Athena, que lê só as colunas pedidas | A análise agrega poucas colunas de muitas linhas; o formato colunar reduz em 17 vezes o volume lido |
+| Camada bruta (nexo_raw) | Fracamente estruturado: CSV com cabeçalho, todo em texto; o esquema é aplicado na leitura | Uma tabela por arquivo de origem, como o sistema entregou | CSV no S3, uma pasta por dia; partições declaradas por projeção | SQL no Athena, que só abre as pastas do período pedido | Preserva o dado original e permite reprocessar um dia; os tipos são resolvidos na transformação |
+| Resultados do painel em cache | Fracamente estruturado: documento JSON com listas aninhadas | Um documento por combinação de filtros | Objeto JSON no S3; a chave reúne a versão do dado e os filtros | Leitura direta pela chave, sem consulta | O acesso é sempre pela chave inteira; um banco de dados seria custo sem ganho |
+| Log da máquina de estados | Fracamente estruturado: eventos JSON cujos campos variam com o tipo do evento | Um evento por registro | CloudWatch Logs, com retenção de 30 dias | Logs Insights: filtro por campo e extração de valores por padrão | Os campos mudam a cada tipo de evento; um esquema fixo não os acomodaria |
+| Log do job do Glue | Não estruturado: texto livre e rastro de pilha | Sem modelo: linha de texto com o horário | CloudWatch Logs | Busca textual por expressão regular | A mensagem é escrita para leitura humana, no diagnóstico de uma falha |
+!Fonte: elaborado pelos autores (2026).
+
+A separação segue o uso de cada dado. O que será consultado muitas vezes, por agregação, vai para o modelo mais rígido e mais barato de ler. O que precisa ser guardado como chegou fica em formato flexível, com o esquema aplicado só na leitura. E o que serve ao diagnóstico fica como texto, pesquisável quando necessário. Um banco relacional gerenciado atenderia ao primeiro caso, mas exigiria um servidor ligado, incompatível com o laboratório (seção 7.4); o S3 com o Athena entrega o mesmo SQL sem servidor. Os limites dessa escolha são conhecidos: o Athena não impõe chaves nem restrições de integridade, por isso a conferência entre origem e destino (seção 10.5) faz esse papel, e cada consulta leva de um a três segundos, o que o cache dos resultados compensa.
+
 ## 11.4 Indicadores e filtros
 
-O Quadro 16 define os indicadores do painel. As fórmulas são as das consultas do servidor (painel/servidor/consultas.ts), que seguem as definições das perguntas de negócio da Etapa 3 (etapa-3/sql/03_perguntas.sql).
+O Quadro 17 define os indicadores do painel. As fórmulas são as das consultas do servidor (painel/servidor/consultas.ts), que seguem as definições das perguntas de negócio da Etapa 3 (etapa-3/sql/03_perguntas.sql).
 
-^Quadro 16 – Indicadores do painel
+^Quadro 17 – Indicadores do painel
 | Indicador | Definição | Página |
 |---|---|---|
 | Conversão | Contratos ganhos ÷ oportunidades | Todas |
@@ -612,9 +640,9 @@ Os filtros, mostrados na Figura 11, mudam conforme a página, para que cada uma 
 
 ## 11.5 Técnicas de análise
 
-O Quadro 17 resume as técnicas empregadas. As três últimas vão além da estatística descritiva prevista na proposta: servem para dizer quanto cada número merece de confiança e quais diferenças são reais.
+O Quadro 18 resume as técnicas empregadas. As três últimas vão além da estatística descritiva prevista na proposta: servem para dizer quanto cada número merece de confiança e quais diferenças são reais.
 
-^Quadro 17 – Técnicas de análise
+^Quadro 18 – Técnicas de análise
 | Técnica | Para quê | Onde |
 |---|---|---|
 | Estatística descritiva (contagens, taxas, mediana exata) | Medir o funil, o custo e o desempenho | Todas as páginas |
@@ -715,9 +743,9 @@ Na Figura 24, a tabela de pré-vendas mostra o que é possível medir da funçã
 
 ## 11.7 Perguntas e métricas do projeto no painel
 
-O Quadro 18 retoma as perguntas e as métricas definidas no início do projeto — no capítulo 3 e nas consultas da Etapa 3 — e indica onde cada uma é respondida no painel.
+O Quadro 19 retoma as perguntas e as métricas definidas no início do projeto — no capítulo 3 e nas consultas da Etapa 3 — e indica onde cada uma é respondida no painel.
 
-^Quadro 18 – Perguntas e métricas do projeto e onde são respondidas
+^Quadro 19 – Perguntas e métricas do projeto e onde são respondidas
 | Pergunta ou métrica | Página e visual | Resposta em 2026 |
 |---|---|---|
 | 1. Como ordenar a fila de atendimento por chance de conversão? | Fila — O escore da fila (Figura 18) | 35 combinações ordenadas, de 12,50% a 0,90% |
@@ -739,9 +767,9 @@ O Quadro 18 retoma as perguntas e as métricas definidas no início do projeto �
 
 **A fila pode ser ordenada, e com segurança estatística.** As 35 combinações vão de 12,50% a 0,90% de conversão. O intervalo de confiança mostra que a diferença não é acaso: no topo, a taxa verdadeira está entre 9,28% e 16,63%; no fim, entre 0,31% e 2,60%, faixas que nem se aproximam. Doze combinações ficam acima da média com 95% de confiança.
 
-**Nem todo atributo do escore merece estar nele.** O escore usa quatro atributos, e a pergunta é quais deles realmente ajudam a prever a venda. Para responder, foi aplicado a cada um o teste qui-quadrado, que verifica se a diferença de conversão entre os grupos é real ou se poderia ser obra do acaso. A Tabela 5 resume o resultado, e duas colunas bastam para a leitura. O p-valor é a chance de a diferença ser só acaso: abaixo de 0,05, considera-se que ela é real. A coluna seguinte mostra o tamanho da diferença: quantas vezes o melhor grupo converte em relação ao pior.
+**Nem todo atributo do escore merece estar nele.** O escore usa quatro atributos, e a pergunta é quais deles realmente ajudam a prever a venda. Para responder, foi aplicado a cada um o teste qui-quadrado, que verifica se a diferença de conversão entre os grupos é real ou se poderia ser obra do acaso. A Tabela 6 resume o resultado, e duas colunas bastam para a leitura. O p-valor é a chance de a diferença ser só acaso: abaixo de 0,05, considera-se que ela é real. A coluna seguinte mostra o tamanho da diferença: quantas vezes o melhor grupo converte em relação ao pior.
 
-^Tabela 5 – Quais atributos do escore fazem diferença na conversão
+^Tabela 6 – Quais atributos do escore fazem diferença na conversão
 | Atributo | p-valor | A diferença é real? | Melhor grupo ÷ pior grupo | Qui-quadrado (graus de liberdade) | V de Cramér |
 |---|---|---|---|---|---|
 | Temperatura | < 0,001 | Sim | 3,9 vezes | 347,79 (2) | 0,099 |
@@ -764,9 +792,9 @@ Os quatro atributos passam no teste, mas isso é esperado: com 35.802 oportunida
 
 ## 11.9 Potencial de análise da base final
 
-O modelo estrela guarda mais do que o painel mostra hoje. O Quadro 19 lista análises que a base final já permite, sem nenhuma nova origem, e o que falta para as que ela ainda não permite.
+O modelo estrela guarda mais do que o painel mostra hoje. O Quadro 20 lista análises que a base final já permite, sem nenhuma nova origem, e o que falta para as que ela ainda não permite.
 
-^Quadro 19 – Potencial de análise do repositório final
+^Quadro 20 – Potencial de análise do repositório final
 | Análise | Colunas usadas | Situação |
 |---|---|---|
 | Conversão por estado e por segmento do varejo | uf, segmento_varejo | Possível com a base atual |
